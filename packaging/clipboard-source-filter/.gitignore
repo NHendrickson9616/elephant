@@ -1,0 +1,9 @@
+/src/
+/pkg/
+/.cache/
+/*.tar.gz
+/*.pkg.tar.*
+/*.log
+/*.log.*
+/*.sig
+/SHA256SUMS

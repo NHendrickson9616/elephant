@@ -1,0 +1,37 @@
+pkgbase = elephant
+	pkgdesc = Elephant with a local clipboard source-filter patch
+	pkgver = 2.22.1
+	pkgrel = 3
+	url = https://github.com/abenz1267/elephant
+	arch = x86_64
+	arch = aarch64
+	license = GPL
+	checkdepends = tesseract
+	checkdepends = tesseract-data-eng
+	makedepends = go
+	makedepends = gcc
+	makedepends = patch
+	options = !debug
+	source = elephant-2.22.1.tar.gz::https://github.com/abenz1267/elephant/archive/refs/tags/v2.22.1.tar.gz
+	source = clipboard-source-filter.patch
+	source = ocr-fixture.patch
+	source = ocr.png
+	sha256sums = 3d1d0d4c55ae531fa3f06406b96504b5165a0d7b53523d1f8351d9d93e457f44
+	sha256sums = b146103a7ed04d87bcac1ecbe7caccb124611db25f3d34883351ae29dae183b6
+	sha256sums = adac02a07738132eb92e7ac5d0f5a56b723ee447aa23a30cec0c801db0762785
+	sha256sums = 16a3f126882a750d2e1a7203162b316377a52917fa3cf309c6fdcdb468f918c9
+
+pkgname = elephant
+	pkgdesc = General purpose datasource and executor (local split build)
+	depends = glibc
+
+pkgname = elephant-clipboard
+	pkgdesc = Clipboard provider for elephant (local split build)
+	depends = elephant=2.22.1-3
+	depends = wl-clipboard
+	depends = imagemagick
+
+pkgname = elephant-desktopapplications
+	pkgdesc = Desktop applications provider for elephant (local split build)
+	depends = elephant=2.22.1-3
+	depends = glibc

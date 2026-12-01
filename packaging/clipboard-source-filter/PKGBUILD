@@ -1,0 +1,76 @@
+# Local split build of the backend and its installed providers.
+pkgbase=elephant
+pkgname=('elephant' 'elephant-clipboard' 'elephant-desktopapplications')
+pkgver=2.22.1
+pkgrel=3
+pkgdesc='Elephant with a local clipboard source-filter patch'
+arch=('x86_64' 'aarch64')
+url='https://github.com/abenz1267/elephant'
+license=('GPL')
+makedepends=('go' 'gcc' 'patch')
+checkdepends=('tesseract' 'tesseract-data-eng')
+# Avoid an implicit fourth debug package and its ownership conflicts.
+options=('!debug')
+source=("elephant-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
+        'clipboard-source-filter.patch'
+        'ocr-fixture.patch'
+        'ocr.png')
+# The archive hash is from the existing v2.22.1 AUR recipes.
+
+sha256sums=('3d1d0d4c55ae531fa3f06406b96504b5165a0d7b53523d1f8351d9d93e457f44'
+            'b146103a7ed04d87bcac1ecbe7caccb124611db25f3d34883351ae29dae183b6'
+            'adac02a07738132eb92e7ac5d0f5a56b723ee447aa23a30cec0c801db0762785'
+            '16a3f126882a750d2e1a7203162b316377a52917fa3cf309c6fdcdb468f918c9')
+
+prepare() {
+    test -s "${srcdir}/clipboard-source-filter.patch" || {
+        error 'Empty clipboard patch: regenerate and review the packaging export.'
+        return 1
+    }
+    cd "${srcdir}/elephant-${pkgver}"
+    patch --batch --forward --fuzz=0 -p1 < "${srcdir}/clipboard-source-filter.patch"
+    patch --batch --forward --fuzz=0 -p1 < "${srcdir}/ocr-fixture.patch"
+    install -Dm644 "${srcdir}/ocr.png" internal/providers/clipboard/testdata/ocr.png
+}
+
+build() {
+    cd "${srcdir}/elephant-${pkgver}"
+    # All three artifacts must share toolchain, environment and build flags.
+    export GOTOOLCHAIN=local CGO_ENABLED=1 GOEXPERIMENT=nodwarf5 GOFLAGS=''
+    go build -mod=readonly -ldflags='-s -w' -buildvcs=false -trimpath \
+        -o cmd/elephant/elephant ./cmd/elephant
+    go build -mod=readonly -ldflags='-s -w' -buildvcs=false -trimpath \
+        -buildmode=plugin -o internal/providers/clipboard/clipboard.so ./internal/providers/clipboard
+    go build -mod=readonly -ldflags='-s -w' -buildvcs=false -trimpath \
+        -buildmode=plugin -o internal/providers/desktopapplications/desktopapplications.so ./internal/providers/desktopapplications
+}
+
+check() {
+    cd "${srcdir}/elephant-${pkgver}"
+    export GOTOOLCHAIN=local CGO_ENABLED=1 GOEXPERIMENT=nodwarf5 GOFLAGS=''
+    go test -mod=readonly -buildvcs=false -trimpath ./internal/providers/clipboard
+}
+
+package_elephant() {
+    pkgdesc='General purpose datasource and executor (local split build)'
+    depends=('glibc')
+    cd "${srcdir}/elephant-${pkgver}"
+    install -Dm755 cmd/elephant/elephant "${pkgdir}/usr/bin/elephant"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
+
+package_elephant-clipboard() {
+    pkgdesc='Clipboard provider for elephant (local split build)'
+    depends=("elephant=${pkgver}-${pkgrel}" 'wl-clipboard' 'imagemagick')
+    cd "${srcdir}/elephant-${pkgver}"
+    install -Dm755 internal/providers/clipboard/clipboard.so "${pkgdir}/usr/lib/elephant/clipboard.so"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
+
+package_elephant-desktopapplications() {
+    pkgdesc='Desktop applications provider for elephant (local split build)'
+    depends=("elephant=${pkgver}-${pkgrel}" 'glibc')
+    cd "${srcdir}/elephant-${pkgver}"
+    install -Dm755 internal/providers/desktopapplications/desktopapplications.so "${pkgdir}/usr/lib/elephant/desktopapplications.so"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

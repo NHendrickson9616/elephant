@@ -1,0 +1,75 @@
+Elephant local Arch packages
+===========================
+
+Baseline: v2.22.1, Git commit 8f1e21d6efe40b8b3953f95b9574f99f717caf91.
+Package release: 2.22.1-2. Package names are unchanged.
+
+This split recipe reuses the existing elephant, elephant-clipboard and
+elephant-desktopapplications AUR build/install commands. All three artifacts
+are compiled in one invocation from the same patched module tree, with the
+same compiler and flags. Go module versions are pinned by upstream go.mod/go.sum;
+-mod=readonly prevents updates, and GOTOOLCHAIN=local prevents compiler downloads.
+The current toolchain uses GOEXPERIMENT=nodwarf5, explicitly shared by all builds.
+No debug packages are produced (!debug); existing -1 debug packages will not
+match these binaries. They are not removed automatically.
+
+Build (no installation, signing, or dependency installation):
+
+    SOURCE_DATE_EPOCH=1790231226 makepkg --cleanbuild --log --nosign
+
+Dependencies are checked by makepkg. If missing, stop and provision them
+separately; do not use --nodeps, --nocheck or --skipinteg. OCR tests require
+tesseract and tesseract-data-eng (checkdepends).
+The independent ocr-fixture.patch uses a small checked-in ocr.png instead of
+runtime font rendering. prepare() copies the PNG to the testdata directory;
+no font or Fontconfig test dependency is needed. Keep this test-only fix separate
+from the production clipboard feature patch.
+The cached v2.22.1.tar.gz may be copied into this directory as
+elephant-2.22.1.tar.gz; its fixed upstream checksum is verified by makepkg.
+Missing sources/modules require network access, not changes to dependency pins.
+
+Retain PKGBUILD, patch, .SRCINFO, BUILD-ENVIRONMENT.txt and the build log together.
+Generated packages, extracted source, caches and logs are ignored by Git.
+Inspect package metadata with pacman -Qip and contents with pacman -Qlp.
+Verify artifacts with sha256sum --check SHA256SUMS before signing/publishing.
+Signing and publication to /var/lib/custom-repo/ are the owner's responsibility.
+Nothing in this recipe changes pacman.conf or installs system binaries.
+
+Git layout:
+- Application changes and the canonical packaging directory are prepared on
+  clipboard-source-filter in /home/moi/builds/elephant.
+- /home/moi/builds/packages/elephant is a separate Git repository tracking the
+  copied packaging inputs and patch, for convenient package rebuilds.
+
+Regenerate the patch from the application repository root:
+
+    git --no-pager diff --binary v2.22.1 -- internal/providers/clipboard/clipboard.go internal/providers/clipboard/types.go internal/providers/clipboard/README.md > packaging/clipboard-source-filter/clipboard-source-filter.patch
+    git --no-pager diff --binary v2.22.1 -- internal/providers/clipboard/ocr_test.go > packaging/clipboard-source-filter/ocr-fixture.patch
+    cp internal/providers/clipboard/testdata/ocr.png packaging/clipboard-source-filter/ocr.png
+    sha256sum packaging/clipboard-source-filter/*.patch packaging/clipboard-source-filter/ocr.png
+
+Update the patch/PNG checksums in PKGBUILD and copy all inputs to the packaging
+repository. Regenerate .SRCINFO with makepkg --printsrcinfo. Review and commit
+changes in both repositories. Untracked application files are NOT included in
+git diff; add any deliberately introduced files before exporting future patches.
+
+For an upstream update, use a new branch based on the verified new tag, review
+and reapply the patch, update pkgver, reset pkgrel appropriately, and verify the
+new upstream archive checksum. Never reuse checksums or silently skip a failed
+patch. Rebuild backend AND every loaded provider with one compatible Go/compiler
+and module tree; mixing independently compiled Go plugins can prevent loading.
+This recipe covers the two currently installed providers only.
+
+The pinned source and patch support repeatable builds. Bit-for-bit reproduction
+also requires the same toolchain, makepkg configuration, architecture, build
+environment and SOURCE_DATE_EPOCH; see BUILD-ENVIRONMENT.txt and package .BUILDINFO.
+Compilation and unit tests do not prove runtime plugin or Wayland compatibility.
+Test plugin loading and clipboard behavior with dummy data before publication.
+Source URL metadata is advisory and separate wl-paste reads can race; exclusion
+is not a security boundary and does not purge previously retained history.
+
+Rollback: retain the complete original 2.22.1-1 backend/provider package set and
+matching debug archives from the yay/Pacman caches. Only after separate approval,
+stop Elephant and downgrade the backend and both providers together using one
+pacman -U transaction with their exact original filenames. Restart and verify
+plugin loading. Rollback does not remove history or restore configuration.

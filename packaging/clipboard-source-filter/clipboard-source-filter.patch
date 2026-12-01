@@ -1,0 +1,148 @@
+diff --git a/internal/providers/clipboard/README.md b/internal/providers/clipboard/README.md
+index 1a90f6e..41b8fb4 100644
+--- a/internal/providers/clipboard/README.md
++++ b/internal/providers/clipboard/README.md
+@@ -10,6 +10,38 @@ Store clipboard history.
+ - localsend support
+ - pin items
+ 
++#### Source URL exclusions
++
++In `~/.config/elephant/clipboard.toml`, configure URL origins to exclude:
++
++```toml
++ignored_source_urls = [
++    "chrome-extension://example-extension-id",
++    "https://private.example"
++]
++```
++
++The default is an empty list. Entries must be absolute URL origins (scheme and
++host, optionally with a trailing slash), not patterns or path prefixes. All paths,
++queries and fragments within a matching origin are excluded, for both text and
++images. Scheme and host comparisons are case-insensitive; explicit ports must
++match exactly. Unrelated hosts and subdomains do not match. Invalid configuration
++origins are ignored. Restart Elephant after changing configuration.
++
++The provider checks `chromium/x-source-url` before reading text or images. Missing,
++empty or malformed source metadata does not exclude an entry. If this MIME type is
++advertised but cannot be read, the event is skipped when exclusions are configured.
++The existing `x-kde-passwordManagerHint` exclusion remains active independently.
++
++Source URLs are advisory, not a security boundary. Applications can omit or forge
++them, and different copying methods may supply different metadata. The existing
++`wl-paste` architecture uses separate reads for notifications, MIME types, metadata
++and payloads; these cannot be associated with the same clipboard offer. A selection
++change between reads can therefore bypass exclusion or exclude an unrelated entry.
++This feature reduces accidental retention; it does not guarantee that secrets
++cannot enter history. Test each copying method with dummy data, including rapid
++clipboard changes. Previously saved entries and image files are not removed.
++
+ #### Requirements
+ 
+ - `wl-clipboard`
+diff --git a/internal/providers/clipboard/clipboard.go b/internal/providers/clipboard/clipboard.go
+index e247ec7..59bdd01 100644
+--- a/internal/providers/clipboard/clipboard.go
++++ b/internal/providers/clipboard/clipboard.go
+@@ -8,6 +8,7 @@ import (
+ 	"fmt"
+ 	"log/slog"
+ 	"net"
++	"net/url"
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
+@@ -42,6 +43,10 @@ func handleChange() {
+ 			continue
+ 		}
+ 
++		if ignoreClipboard(getMimetypes()) {
++			continue
++		}
++
+ 		text, texterr := getClipboardText()
+ 		if texterr == nil {
+ 			mu.Lock()
+@@ -70,6 +75,51 @@ func handleChange() {
+ 	}
+ }
+ 
++// wl-paste reads the current selection on each invocation, not a shared offer.
++// This check must precede payload reads, but cannot make them atomic.
++func ignoreClipboard(mimetypes []string) bool {
++	for _, mimetype := range mimetypes {
++		if slices.Contains(ignoreMimetypes, mimetype) {
++			return true
++		}
++	}
++
++	if len(config.IgnoredSourceURLs) == 0 || !slices.Contains(mimetypes, "chromium/x-source-url") {
++		return false
++	}
++
++	// Do not combine stderr with metadata or log potentially sensitive output.
++	out, err := exec.Command("wl-paste", "--type", "chromium/x-source-url", "--no-newline").Output()
++	if err != nil {
++		return true
++	}
++
++	return matchesSourceURL(string(out), config.IgnoredSourceURLs)
++}
++
++func matchesSourceURL(source string, ignored []string) bool {
++	parsed, err := url.Parse(strings.TrimSpace(source))
++	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" || parsed.User != nil {
++		return false
++	}
++
++	for _, origin := range ignored {
++		excluded, err := url.Parse(origin)
++		if err != nil || excluded.Scheme == "" || excluded.Hostname() == "" || excluded.User != nil {
++			continue
++		}
++		// Configuration entries are origins, not path prefixes or patterns.
++		if (excluded.Path != "" && excluded.Path != "/") || excluded.RawQuery != "" || excluded.Fragment != "" || excluded.ForceQuery {
++			continue
++		}
++		if strings.EqualFold(parsed.Scheme, excluded.Scheme) && strings.EqualFold(parsed.Host, excluded.Host) {
++			return true
++		}
++	}
++
++	return false
++}
++
+ func getClipboardImage() ([]byte, error) {
+ 	cmd := exec.Command("wl-paste", "-t", "image", "-n")
+ 	out, err := cmd.CombinedOutput()
+diff --git a/internal/providers/clipboard/types.go b/internal/providers/clipboard/types.go
+index e66898a..014b2fa 100644
+--- a/internal/providers/clipboard/types.go
++++ b/internal/providers/clipboard/types.go
+@@ -48,15 +48,16 @@ type Item struct {
+ }
+ 
+ type Config struct {
+-	common.Config  `koanf:",squash"`
+-	MaxItems       int    `koanf:"max_items" desc:"max amount of clipboard history items" default:"100"`
+-	OCR            bool   `koanf:"ocr" desc:"extract text from images via tesseract" default:"false"`
+-	ImageEditorCmd string `koanf:"image_editor_cmd" desc:"editor to use for images. use '%FILE%' as placeholder for file path." default:""`
+-	TextEditorCmd  string `koanf:"text_editor_cmd" desc:"editor to use for text, otherwise default for mimetype. use '%FILE%' as placeholder for file path." default:""`
+-	Command        string `koanf:"command" desc:"default command to be executed" default:"wl-copy"`
+-	IgnoreSymbols  bool   `koanf:"ignore_symbols" desc:"ignores symbols/unicode" default:"true"`
+-	PinnedOnTop    bool   `koanf:"pinned_on_top" desc:"put pinned items on top" default:"false"`
+-	AutoCleanup    int    `koanf:"auto_cleanup" desc:"will automatically cleanup entries entries older than X minutes" default:"0"`
++	IgnoredSourceURLs []string `koanf:"ignored_source_urls" desc:"ignore clipboard entries from these URL origins (including all paths)" default:"[]"`
++	common.Config     `koanf:",squash"`
++	MaxItems          int    `koanf:"max_items" desc:"max amount of clipboard history items" default:"100"`
++	OCR               bool   `koanf:"ocr" desc:"extract text from images via tesseract" default:"false"`
++	ImageEditorCmd    string `koanf:"image_editor_cmd" desc:"editor to use for images. use '%FILE%' as placeholder for file path." default:""`
++	TextEditorCmd     string `koanf:"text_editor_cmd" desc:"editor to use for text, otherwise default for mimetype. use '%FILE%' as placeholder for file path." default:""`
++	Command           string `koanf:"command" desc:"default command to be executed" default:"wl-copy"`
++	IgnoreSymbols     bool   `koanf:"ignore_symbols" desc:"ignores symbols/unicode" default:"true"`
++	PinnedOnTop       bool   `koanf:"pinned_on_top" desc:"put pinned items on top" default:"false"`
++	AutoCleanup       int    `koanf:"auto_cleanup" desc:"will automatically cleanup entries entries older than X minutes" default:"0"`
+ }
+ 
+ var symbols = make(map[string]struct{})
