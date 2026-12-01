@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,10 @@ func handleChange() {
 			continue
 		}
 
+		if ignoreClipboard(getMimetypes()) {
+			continue
+		}
+
 		text, texterr := getClipboardText()
 		if texterr == nil {
 			mu.Lock()
@@ -68,6 +73,51 @@ func handleChange() {
 			continue
 		}
 	}
+}
+
+// wl-paste reads the current selection on each invocation, not a shared offer.
+// This check must precede payload reads, but cannot make them atomic.
+func ignoreClipboard(mimetypes []string) bool {
+	for _, mimetype := range mimetypes {
+		if slices.Contains(ignoreMimetypes, mimetype) {
+			return true
+		}
+	}
+
+	if len(config.IgnoredSourceURLs) == 0 || !slices.Contains(mimetypes, "chromium/x-source-url") {
+		return false
+	}
+
+	// Do not combine stderr with metadata or log potentially sensitive output.
+	out, err := exec.Command("wl-paste", "--type", "chromium/x-source-url", "--no-newline").Output()
+	if err != nil {
+		return true
+	}
+
+	return matchesSourceURL(string(out), config.IgnoredSourceURLs)
+}
+
+func matchesSourceURL(source string, ignored []string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(source))
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" || parsed.User != nil {
+		return false
+	}
+
+	for _, origin := range ignored {
+		excluded, err := url.Parse(origin)
+		if err != nil || excluded.Scheme == "" || excluded.Hostname() == "" || excluded.User != nil {
+			continue
+		}
+		// Configuration entries are origins, not path prefixes or patterns.
+		if (excluded.Path != "" && excluded.Path != "/") || excluded.RawQuery != "" || excluded.Fragment != "" || excluded.ForceQuery {
+			continue
+		}
+		if strings.EqualFold(parsed.Scheme, excluded.Scheme) && strings.EqualFold(parsed.Host, excluded.Host) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func getClipboardImage() ([]byte, error) {

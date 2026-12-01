@@ -1,24 +1,13 @@
 package main
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestRunOCR(t *testing.T) {
-	imgPath := filepath.Join(t.TempDir(), "ocr_test.png")
-
-	cmd := exec.Command("convert", "-size", "300x50", "xc:white",
-		"-pointsize", "20", "-fill", "black",
-		"-draw", "text 10,30 'hello elephant'",
-		imgPath)
-	if err := cmd.Run(); err != nil {
-		t.Skip("imagemagick not available:", err)
-	}
-
-	text := runOCR(imgPath)
+	text := runOCR(filepath.Join("testdata", "ocr.png"))
 
 	if !strings.Contains(strings.ToLower(text), "elephant") {
 		t.Errorf("expected OCR to extract 'elephant', got: %q", text)
